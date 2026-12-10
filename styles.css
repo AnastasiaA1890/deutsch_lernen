@@ -511,3 +511,16 @@ input[type="range"]{width:150px; accent-color:var(--accent)}
   .ap-ru{grid-column:1 / -1}
   .ap-pos{grid-column:1 / -1}
 }
+
+/* ===== Переключатель языка ============================================== */
+/* Два языка живут в одном приложении: кнопка в шапке меняет словарь, тексты
+   и голос, а прогресс у каждого языка свой. */
+.lang-switch{display:flex; gap:2px; padding:2px; border:1px solid var(--line);
+  border-radius:999px; background:var(--panel)}
+.lang-switch button{
+  border:0; background:none; color:var(--muted); cursor:pointer;
+  font:inherit; font-size:12.5px; font-weight:700; letter-spacing:.03em;
+  padding:3px 9px; border-radius:999px;
+}
+.lang-switch button:hover{color:var(--fg)}
+.lang-switch button.active{background:var(--accent); color:#fff}

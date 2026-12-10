@@ -1,11 +1,78 @@
 /* ==========================================================================
-   Тренажёр немецких слов — движок.
+   Тренажёр слов — движок. Два языка, немецкий и английский, живут в одном
+   приложении и переключаются кнопкой в шапке.
    Работает без сервера: просто открой index.html в браузере.
    ========================================================================== */
 'use strict';
 
+/* ---------- языки ----------------------------------------------------------
+   Всё, что зависит от языка, собрано здесь, а не размазано по коду.
+   Главное: у каждого языка СВОЙ ключ localStorage, поэтому прогресс,
+   карточки, спряжение и отметки о прочитанном не пересекаются — переключение
+   языка ничего не стирает и ничего не смешивает.
+   field — имя поля со словом в файле словаря: в немецком это de, в английском
+   en. Движок после сборки модулей смотрит только на w.word. */
+const LANG_KEY = 'trainer/lang';
+const LANGS = {
+  de: {
+    code: 'de', name: 'Немецкий', short: 'DE', flag: '🇩🇪',
+    title: 'Немецкие слова', favicon: 'favicon-de.svg',
+    field: 'de', store: 'de-ru-trainer/v1',
+    sets: window.WORD_SETS_DE || [], reading: window.READING_DE || { gloss: {}, texts: [] },
+    voice: /^de(-|_|$)/i, voiceNames: /anna|helena|petra|markus|yannick|google/i,
+    voiceHint: 'Немецкий голос не установлен: Системные настройки → Универсальный доступ → Устный контент → Системный голос → Управление голосами → немецкий',
+    voiceTest: 'Guten Tag, das ist die Straße',
+    wordRe: /[A-Za-zÄÖÜäöüßéÉ]+(?:-[A-Za-zÄÖÜäöüßéÉ]+)*/g,
+    letters: ['ä', 'ö', 'ü', 'ß', 'Ä', 'Ö', 'Ü'],
+    lettersHint: 'умляуты и ß нужно писать точно',
+    articles: /^\s*(der|die|das)\s+/i,
+    strict: true,                       // умляуты и ß проверяются отдельным вердиктом
+    conj: true,                         // есть раздел «Спряжение»
+    ask: 'Как будет по-немецки?', typeTask: 'Напиши по-немецки',
+    typePlaceholder: 'слово по-немецки',
+    typeHint: 'Пиши немецкое слово по русскому переводу. Регистр не важен, артикль можно не писать — но если пишешь, он должен быть верным. Умляуты и ß обязательны: «o» вместо «ö» не засчитается.',
+    testHint: 'Вопросы в обе стороны: с немецкого и на немецкий.',
+    cardFront: '🇩🇪 → 🇷🇺  немецкий спереди', cardBack: '🇷🇺 → 🇩🇪  русский спереди',
+    addExample: 'Haus = дом', addSecond: 'Fenster = окно | фэ́нстэр',
+    addThird: 'Haus = дом | ха́ус | Häuser | хо́йзэр',
+    trWord: 'немецким словом',
+  },
+  en: {
+    code: 'en', name: 'Английский', short: 'EN', flag: '🇺🇸',
+    title: 'Английские слова', favicon: 'favicon-en.svg',
+    field: 'en', store: 'en-ru-trainer/v1',
+    sets: window.WORD_SETS_EN || [], reading: window.READING_EN || { gloss: {}, texts: [] },
+    voice: /^en(-|_|$)/i, voiceNames: /samantha|alex|allison|ava|evan|google|zira|aria/i,
+    voiceHint: 'Английский голос не установлен: Системные настройки → Универсальный доступ → Устный контент → Системный голос → Управление голосами → английский',
+    voiceTest: 'Good morning. This is how the words will sound.',
+    wordRe: /[A-Za-z]+(?:[-'’][A-Za-z]+)*/g,
+    letters: [],
+    lettersHint: '',
+    articles: /^\s*(a|an|the|to)\s+/i,
+    strict: false,
+    conj: false,
+    ask: 'Как будет по-английски?', typeTask: 'Напиши по-английски',
+    typePlaceholder: 'слово по-английски',
+    typeHint: 'Пиши английское слово по русскому переводу. Регистр и артикль не важны, а буквы — важны: опечатка не засчитывается.',
+    testHint: 'Вопросы в обе стороны: с английского и на английский.',
+    cardFront: '🇺🇸 → 🇷🇺  английский спереди', cardBack: '🇷🇺 → 🇺🇸  русский спереди',
+    addExample: 'source = источник', addSecond: 'source = источник | сорс',
+    addThird: 'hypothesis = гипотеза | хайпо́сэсис | hypotheses | хайпо́сэсиз',
+    trWord: 'английским словом',
+  },
+};
+/* Какой язык был выбран в прошлый раз. Ключ общий для обоих языков —
+   это единственное, что они делят между собой. */
+function savedLang() {
+  try {
+    const v = localStorage.getItem(LANG_KEY);
+    return LANGS[v] ? v : 'en';
+  } catch (e) { return 'en'; }
+}
+let lang = savedLang();
+let L = LANGS[lang];
+
 /* ---------- данные -------------------------------------------------------- */
-const SETS = window.WORD_SETS || [];
 let MODULES = [];
 let WORDS = [];
 let BY_KEY = new Map();
@@ -23,14 +90,14 @@ function rebuildModules() {
       /* Слова, дописанные в приложении к модулю из words.js, лежат в браузере
          и подмешиваются сюда. Если такое слово потом впишут в файл руками,
          дубль не появится — сверяем по паре «слово + перевод». */
-      const seen = new Set(base.map(w => w.de + '|' + w.ru));
+      const seen = new Set(base.map(w => w[L.field] + '|' + w.ru));
       ((S.extra || {})[id] || []).forEach(w => {
-        const k = w.de + '|' + w.ru;
+        const k = w[L.field] + '|' + w.ru;
         if (!seen.has(k)) { seen.add(k); base.push(w); }
       });
     }
     const words = base.map(w =>
-      Object.assign({}, w, { key: id + '::' + w.de + '|' + w.ru, module: id }));
+      Object.assign({}, w, { word: w[L.field], key: id + '::' + w[L.field] + '|' + w.ru, module: id }));
     /* Модуль из браузера мог остаться после выгрузки в words.js: тогда у двух
        модулей один id, а значит и общие ключи прогресса. Второй плиткой его
        не показываем — дописываем из него только то, чего нет в файле. */
@@ -50,7 +117,7 @@ function rebuildModules() {
     MODULES.push({ id: id, name: set.name || ('Модуль ' + (i + 1)), words: words, own: !!own });
     WORDS.push.apply(WORDS, words);
   };
-  SETS.forEach((set, i) => add(set, i, false));
+  L.sets.forEach((set, i) => add(set, i, false));
   (S.userSets || []).forEach((set, i) => add(set, i, true));
   BY_KEY = new Map(WORDS.map(w => [w.key, w]));
 }
@@ -67,15 +134,20 @@ function moduleName(id) {
 }
 
 /* ---------- сохранение ---------------------------------------------------- */
-const LS = 'de-ru-trainer/v1';
-let S = {
-  v: 2, w: {}, match: {}, learns: {}, userSets: [],
-  module: null,
-  filter: 'all', theme: 'auto', rate: 0.85, autoSpeak: false, alwaysTr: true
-};
+/* Ключ хранилища берётся у языка, поэтому прогресс у них раздельный. */
+/* Состояние одного языка. При переключении берём чистое и наполняем его
+   из хранилища нового языка — иначе в него протекут чужие слова. */
+function freshState() {
+  return {
+    v: 2, w: {}, match: {}, learns: {}, userSets: [],
+    module: null,
+    filter: 'all', theme: 'auto', rate: 0.85, autoSpeak: false, alwaysTr: true
+  };
+}
+let S = freshState();
 function load() {
   try {
-    const raw = localStorage.getItem(LS);
+    const raw = localStorage.getItem(L.store);
     if (raw) S = Object.assign(S, JSON.parse(raw));
   } catch (e) { /* приватное окно — работаем без сохранения */ }
   if (!Array.isArray(S.userSets)) S.userSets = [];
@@ -101,7 +173,7 @@ function ownSetById(id) { return ownSets().find(s => s.id === id) || null; }
 function addWordToOwnSet(setId, word) {
   const set = ownSetById(setId);
   if (!set) return 'нет такого модуля';
-  if (set.words.some(w => w.de === word.de && w.ru === word.ru)) return 'уже есть';
+  if (set.words.some(w => w[L.field] === word[L.field] && w.ru === word.ru)) return 'уже есть';
   set.words.push(word);
   save(); rebuildModules();
   return '';
@@ -111,9 +183,10 @@ function addWordToOwnSet(setId, word) {
    пишется с большой буквы, так что строчное слово на -en/-ern/-eln —
    это почти наверняка глагол. */
 function fixAddedPos() {
+  if (L.code !== 'de') return 0;          // правило про -en/-ern/-eln — немецкое
   let n = 0;
   const fix = list => (list || []).forEach(w => {
-    if (w.pos === 'сущ.' && /^[a-zäöüß]+(en|ern|eln)$/.test(String(w.de || '').trim())) {
+    if (w.pos === 'сущ.' && /^[a-zäöüß]+(en|ern|eln)$/.test(String(w[L.field] || '').trim())) {
       w.pos = 'глаг.';
       n++;
     }
@@ -129,10 +202,10 @@ function fixAddedPos() {
 function isAddedWord(w) {
   if (!w) return false;
   if (ownSetById(w.module)) return true;
-  return extraOf(w.module).some(x => x.de === w.de && x.ru === w.ru);
+  return extraOf(w.module).some(x => x[L.field] === w[L.field] && x.ru === w.ru);
 }
 function removeAddedWord(w) {
-  const same = x => x.de === w.de && x.ru === w.ru;
+  const same = x => x[L.field] === w[L.field] && x.ru === w.ru;
   const own = ownSetById(w.module);
   if (own) own.words = own.words.filter(x => !same(x));
   else if ((S.extra || {})[w.module]) {
@@ -149,7 +222,7 @@ function addWordToModule(moduleId, word) {
   if (ownSetById(moduleId)) return addWordToOwnSet(moduleId, word);
   const m = moduleById(moduleId);
   if (!m) return 'нет такого модуля';
-  if (m.words.some(w => w.de === word.de && w.ru === word.ru)) return 'уже есть';
+  if (m.words.some(w => w[L.field] === word[L.field] && w.ru === word.ru)) return 'уже есть';
   if (!S.extra) S.extra = {};
   if (!S.extra[moduleId]) S.extra[moduleId] = [];
   S.extra[moduleId].push(word);
@@ -158,7 +231,7 @@ function addWordToModule(moduleId, word) {
 }
 function extraOf(id) { return (S.extra || {})[id] || []; }
 function dropExtras(id) {
-  extraOf(id).forEach(w => { delete S.w[id + '::' + w.de + '|' + w.ru]; });
+  extraOf(id).forEach(w => { delete S.w[id + '::' + w[L.field] + '|' + w.ru]; });
   if (S.extra) delete S.extra[id];
   save(); rebuildModules();
 }
@@ -172,7 +245,7 @@ function dropOwnCopy(id) {
 function deleteOwnSet(id) {
   const set = ownSetById(id);
   if (!set) return;
-  set.words.forEach(w => { delete S.w[id + '::' + w.de + '|' + w.ru]; });
+  set.words.forEach(w => { delete S.w[id + '::' + w[L.field] + '|' + w.ru]; });
   S.userSets = ownSets().filter(s => s.id !== id);
   delete S.learns[id];
   clearConj(id);
@@ -192,7 +265,7 @@ const TR_SIMPLE = {
   n: 'н', p: 'п', q: 'к', r: 'р', t: 'т', v: 'ф', w: 'в', x: 'кс', z: 'ц',
   'é': 'е', 'è': 'е'
 };
-function autoTr(word) {
+function autoTrDe(word) {
   const w = String(word || '').toLowerCase().trim();
   const out = [];
   let i = 0, start = true, seenVowel = false;
@@ -249,14 +322,14 @@ function autoTr(word) {
     }
     start = false;
   }
-  return trStress(out.join(''), w);
+  return trStressDe(out.join(''), w);
 }
 const TR_PREFIX = ['be', 'ge', 'ver', 'er', 'ent', 'emp', 'zer'];
 /* Слова, которые только начинаются как приставочные: ударение на первом слоге. */
 const TR_NOT_PREFIX = ['gestern', 'gehen', 'gehe', 'geht', 'geben', 'gelb', 'geld', 'gegen',
   'bett', 'beide', 'berg', 'besser', 'erde', 'ernst', 'essen', 'enkel', 'eltern'];
 const TR_TAIL = ['ion', 'ität', 'ieren', 'ei', 'ie'];
-function trStress(rus, orig) {
+function trStressDe(rus, orig) {
   const pos = [];
   for (let i = 0; i < rus.length; i++) if ('аеёиоуыэюя'.indexOf(rus[i]) >= 0) pos.push(i);
   if (pos.length < 2) return rus;
@@ -269,7 +342,7 @@ function trStress(rus, orig) {
 }
 
 /* Из подсказки «кофе (der Kaffee)» делаем заготовку карточки: Kaffee — кофе. */
-function cardDraft(form, gloss) {
+function cardDraftDe(form, gloss) {
   let de = form, ru = gloss || '';
   const m = (gloss || '').match(/\(([^)]+)\)/);
   if (m) {
@@ -283,7 +356,7 @@ function cardDraft(form, gloss) {
     const head = (gloss || '').slice(0, m.index).trim().replace(/[;,]$/, '');
     if (head) ru = head;
   }
-  return { de: de, ru: ru, pos: guessPos(de), tr: autoTr(de) };
+  return { [L.field]: de, ru: ru, pos: guessPos(de), tr: autoTr(de) };
 }
 /* Прогресс первой версии хранился без модулей: ключи вида «Haus|дом».
    Переносим их в первый модуль. Смотрим на форму самих данных, а не на
@@ -305,17 +378,157 @@ function migrate() {
   S.v = 2;
   save();
 }
+
+/* ---------- те же правила, но для английского ------------------------------
+   Два языка — два набора правил: транскрипция, часть речи и заготовка
+   карточки считаются по-разному, а вызываются через одни и те же имена. */
+/* ---------- черновая транскрипция -----------------------------------------
+   Английское написание и чтение расходятся слишком сильно, чтобы считать
+   транскрипцию наверняка: правила ниже дают только черновик в том же стиле,
+   в каком записаны слова в words.js. Поэтому результат всегда показывается
+   пользователю на правку и сам по себе в словарь не попадает — особенно
+   ударение, которое здесь просто ставится на первый гласный.
+   Частые слова, которые по правилам не читаются, лежат в TRE_EXC. */
+const TRE_EXC = {
+  one: 'уан', two: 'ту', who: 'ху', whose: 'хуз', whom: 'хум', some: 'сам', come: 'кам',
+  done: 'дан', none: 'нан', love: 'лав', move: 'мув', prove: 'прув', lose: 'луз',
+  said: 'сэд', says: 'сэз', again: 'эге́н', women: 'уи́мин', woman: 'уу́мэн',
+  busy: 'би́зи', business: 'би́знэс', buy: 'бай', eye: 'ай', people: 'пи́пл',
+  sure: 'шур', sugar: 'шу́гэр', work: 'уёрк', word: 'уёрд', world: 'уёрлд',
+  war: 'уор', warm: 'уорм', were: 'уёр', where: 'уэ́р', there: 'зэр', their: 'зэр',
+  through: 'сру', though: 'зоу', thought: 'сот', enough: 'ина́ф', tough: 'таф',
+  laugh: 'лаф', cough: 'коф', could: 'куд', should: 'шуд', would: 'вуд',
+  heart: 'харт', beautiful: 'бью́тифул', europe: 'ю́рэп', iron: 'а́йэрн',
+  island: 'а́йлэнд', answer: 'э́нсэр', because: 'бико́з', friend: 'френд',
+  great: 'грэйт', break: 'брэйк', steak: 'стэйк', many: 'ме́ни', any: 'э́ни',
+  very: 'ве́ри', only: 'о́унли', money: 'ма́ни', honest: 'о́нэст', hour: 'а́уэр',
+  to: 'ту', the: 'зэ', give: 'гив', have: 'хэв', live: 'лив', above: 'эба́в',
+  our: 'а́уэр', sour: 'са́уэр', flour: 'фла́уэр'
+};
+/* Сначала самые длинные куски: порядок в списке и есть порядок проверки. */
+const TRE_PAIRS = [
+  ['scien', 'са́йэн'], ['stion', 'счэн'], ['ation', 'эйшн'], ['ution', 'ушн'], ['otion', 'оушн'], ['ify', 'ифай'],
+  ['ition', 'ишн'], ['ought', 'от'], ['aught', 'от'], ['cious', 'шэс'], ['tious', 'шэс'],
+  ['tion', 'шн'], ['sion', 'жн'], ['cian', 'шн'], ['cial', 'шл'], ['tial', 'шл'],
+  ['ture', 'чэр'], ['sure', 'жэр'], ['ight', 'айт'], ['ious', 'иэс'], ['eous', 'иэс'],
+  ['ance', 'энс'], ['ence', 'энс'], ['able', 'эбл'], ['ible', 'ибл'], ['ical', 'икл'],
+  ['sch', 'ск'], ['tch', 'ч'], ['nge', 'ндж'], ['dge', 'дж'], ['ous', 'эс'],
+  ['oor', 'ур'], ['our', 'ор'], ['air', 'эр'], ['ear', 'иэр'], ['eer', 'иэр'],
+  ['cce', 'ксэ'], ['cci', 'кси'],
+  ['oy', 'ой'], ['oi', 'ой'], ['ee', 'и'], ['ea', 'и'], ['oo', 'у'], ['ou', 'ау'],
+  ['ow', 'оу'], ['oa', 'оу'], ['au', 'о'], ['aw', 'о'], ['ai', 'эй'], ['ay', 'эй'],
+  ['ei', 'эй'], ['ey', 'эй'], ['ie', 'и'], ['ue', 'у'], ['ui', 'у'], ['ew', 'ю'],
+  ['eu', 'ю'], ['ar', 'ар'], ['or', 'ор'], ['ir', 'ёр'], ['ur', 'ёр'], ['er', 'эр'],
+  ['ch', 'ч'], ['sh', 'ш'], ['th', 'с'], ['ph', 'ф'], ['wh', 'у'], ['ck', 'к'],
+  ['ng', 'нг'], ['nk', 'нк'], ['qu', 'ку'], ['gh', '']
+];
+/* Немые буквы в начале слова: knowledge, write, psychology. */
+const TRE_START = [['kn', 'н'], ['wr', 'р'], ['gn', 'н'], ['ps', 'с'], ['mn', 'н']];
+/* Перед этими концовками «немая e» не работает: culture ≠ кулчур. */
+const TRE_KEEP_E = /(ture|sure|dge|nge|ble|cle|dle|gle|kle|ple|tle|zle)$/;
+const TRE_ONE = {
+  a: 'э', e: 'э', i: 'и', o: 'о', u: 'а', y: 'и',
+  b: 'б', c: 'к', d: 'д', f: 'ф', g: 'г', h: 'х', j: 'дж', k: 'к', l: 'л', m: 'м',
+  n: 'н', p: 'п', r: 'р', s: 'с', t: 'т', v: 'в', w: 'у', x: 'кс', z: 'з'
+};
+/* Долгий гласный из-за «немой e» на конце: time → тайм, note → ноут. */
+const TRE_LONG = { a: 'эй', e: 'и', i: 'ай', o: 'оу', u: 'ю' };
+function autoTrEn(word) {
+  let w = String(word || '').toLowerCase().trim();
+  if (!w) return '';
+  if (TRE_EXC[w]) return TRE_EXC[w];
+  /* «to pursue», «give up» — каждое слово читается само по себе. */
+  if (w.indexOf(' ') > 0) return w.split(/\s+/).map(autoTr).join(' ');
+  let magic = '';
+  const me = TRE_KEEP_E.test(w) ? null : w.match(/^(.*?)([aeiou])([bcdfgklmnprstvz])e$/);
+  if (me && me[1].length) {
+    magic = TRE_LONG[me[2]];
+    /* page → пэйдж, place → плэйс: перед немой e согласная ещё и смягчается. */
+    const tail = me[3] === 'g' ? '\u0002' : (me[3] === 'c' ? '\u0003' : me[3]);
+    w = me[1] + '\u0001' + tail;
+  }
+  const out = [];
+  let i = 0;
+  const st = TRE_START.find(pr => w.indexOf(pr[0]) === 0);
+  if (st) { out.push(st[1]); i = 2; }
+  while (i < w.length) {
+    const ch = w[i], next = w[i + 1] || '';
+    if (ch === '\u0001') { out.push(magic); i += 1; continue; }
+    if (ch === '\u0002') { out.push('дж'); i += 1; continue; }
+    if (ch === '\u0003') { out.push('с'); i += 1; continue; }
+    if (ch === 'e' && i === w.length - 1 && i > 2) { i += 1; continue; }   // немая e
+    /* Сочетания проверяем раньше одиночных букв: иначе «cc» в access
+       свернётся в одну «с», а «cial» в special прочитается как «сиал». */
+    const pair = TRE_PAIRS.find(pr => w.slice(i, i + pr[0].length) === pr[0]);
+    if (pair) { out.push(pair[1]); i += pair[0].length; continue; }
+    if (ch === 'c' && next && 'eiy'.indexOf(next) >= 0) { out.push('с'); i += 1; continue; }
+    if (ch === 'g' && next && 'eiy'.indexOf(next) >= 0) { out.push('дж'); i += 1; continue; }
+    if (ch === 's' && i && next && 'aeiouy'.indexOf(w[i - 1]) >= 0
+        && 'aeiouy'.indexOf(next) >= 0) { out.push('з'); i += 1; continue; }
+    if (ch === 'y' && i === 0) { out.push('й'); i += 1; continue; }
+    if (ch === next && 'aeiou'.indexOf(ch) < 0) { i += 1; continue; }      // двойная согласная
+    out.push(TRE_ONE[ch] !== undefined ? TRE_ONE[ch] : ch);
+    i += 1;
+  }
+  /* «ии», «ээ» на стыке правил ни о чём не говорят — сжимаем. */
+  return trStressEn(out.join('').replace(/([аеёиоуыэюя])\1/g, '$1'));
+}
+/* Ударение ставим на первый гласный — в английском так далеко не всегда,
+   поэтому в подсказке к полю прямо написано: проверь. */
+function trStressEn(rus) {
+  if (/\u0301/.test(rus)) return rus;
+  const pos = [];
+  for (let i = 0; i < rus.length; i++) if ('аеёиоуыэюя'.indexOf(rus[i]) >= 0) pos.push(i);
+  if (pos.length < 2) return rus;
+  const at = pos[0];
+  if (rus[at] === 'ё') return rus;
+  return rus.slice(0, at + 1) + '\u0301' + rus.slice(at + 1);
+}
+
+/* Из подсказки «получает доступ (access)» делаем заготовку карточки:
+   слово в скобках — это начальная форма, всё до скобок — перевод. */
+function cardDraftEn(form, gloss) {
+  let en = form, ru = gloss || '';
+  const m = (gloss || '').match(/\(([^)]+)\)/);
+  if (m) {
+    const inner = m[1].trim();
+    if (/^[a-z][a-z' -]*$/i.test(inner)) en = inner;
+    const head = (gloss || '').slice(0, m.index).trim().replace(/[;,]$/, '');
+    if (head) ru = head;
+  }
+  return { [L.field]: en, ru: ru, pos: guessPos(en), tr: autoTr(en) };
+}
+/* Часть речи важна не для красоты: по ней глаголы попадают в «Формы глагола»,
+   а слова — в фильтры списка. По виду английского слова её можно угадать лишь
+   примерно, поэтому на экране добавления есть и выбор руками. */
+function guessPosEn(en) {
+  const d = String(en || '').trim().toLowerCase();
+  if (/^to\s+\S+$/.test(d)) return 'глаг.';
+  if (/[\s.!?]/.test(d)) return 'фраза';
+  if (/(ly)$/.test(d) && d.length > 4) return 'нареч.';
+  if (/(tion|sion|ment|ness|ity|ship|ism|ance|ence|hood|dom|ure|age)$/.test(d)) return 'сущ.';
+  if (/(ous|ful|less|able|ible|ive|ical|ish|ary)$/.test(d) && d.length > 5) return 'прил.';
+  if (/(ize|ise|ify|ate|ect|ate|ude)$/.test(d)) return 'глаг.';
+  return 'сущ.';
+}
+/* Общие точки входа: движок зовёт их, не зная, какой сейчас язык. */
+function autoTr(w) { return L.code === 'de' ? autoTrDe(w) : autoTrEn(w); }
+function guessPos(w) { return L.code === 'de' ? guessPosDe(w) : guessPosEn(w); }
+function cardDraft(form, gloss) {
+  return L.code === 'de' ? cardDraftDe(form, gloss) : cardDraftEn(form, gloss);
+}
+
 let saveTimer = null;
 function save() {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
-    try { localStorage.setItem(LS, JSON.stringify(S)); } catch (e) {}
+    try { localStorage.setItem(L.store, JSON.stringify(S)); } catch (e) {}
   }, 120);
 }
 /* Запись отложена на 120 мс — если вкладку закрывают раньше, дописываем сразу. */
 function flush() {
   clearTimeout(saveTimer);
-  try { localStorage.setItem(LS, JSON.stringify(S)); } catch (e) {}
+  try { localStorage.setItem(L.store, JSON.stringify(S)); } catch (e) {}
 }
 window.addEventListener('pagehide', flush);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flush(); });
@@ -333,6 +546,45 @@ function bump(w, ok) {
   save(); updateMini();
 }
 
+/* ---------- переключение языка --------------------------------------------
+   Прогресс, карточки и спряжение у языков раздельные, поэтому переключение —
+   это «сохранить своё, забыть режимы, поднять чужое из его ключа». */
+function applyLangChrome() {
+  document.title = L.title;
+  const brand = $('#brand');
+  if (brand) brand.innerHTML = esc(L.title).replace(' ', '&nbsp;');
+  const icon = document.querySelector('link[rel="icon"]');
+  if (icon) icon.href = L.favicon;
+  document.documentElement.lang = 'ru';
+  const box = $('#langSwitch');
+  if (box) {
+    box.innerHTML = Object.keys(LANGS).map(code => {
+      const x = LANGS[code];
+      return `<button data-lang="${code}" class="${code === lang ? 'active' : ''}"
+        title="${esc(x.name)}">${esc(x.short)}</button>`;
+    }).join('');
+  }
+}
+function setLang(code) {
+  if (!LANGS[code] || code === lang) return;
+  flush();                                  // дописать прогресс текущего языка
+  stopSpeak();
+  lang = code;
+  L = LANGS[code];
+  try { localStorage.setItem(LANG_KEY, code); } catch (e) { /* приватное окно */ }
+  S = freshState();
+  load();                                   // поднимет прогресс нового языка
+  LRN = { set: [], queue: [], size: 0, wrong: 0 };
+  C = { list: [], i: 0, flipped: false, marks: {}, module: null, sig: '' };
+  CJ = { rows: [], trows: [], module: null, sig: '' };
+  addTrEdits = {};
+  voice = null; pickVoice();
+  applyTheme();
+  applyLangChrome();
+  go('home');
+  toast('Язык: ' + L.name);
+}
+
 /* ---------- мелкие помощники ---------------------------------------------- */
 const $ = sel => document.querySelector(sel);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -342,17 +594,22 @@ function shuffle(a) {
   return a;
 }
 /* Приведение ответа к сравнимому виду: регистр, знаки препинания и артикль
-   не важны. Умляуты и ß НЕ трогаем — они должны быть написаны точно. */
+   не важны. В немецком умляуты и ß НЕ трогаем — они должны быть написаны
+   точно; в английском так же точно пишутся сами буквы. */
 function norm(s) {
   return String(s).toLowerCase()
+    .replace(/[\u2019\u02bc]/g, "'")
     .replace(/[.,!?;:()]/g, ' ')
-    .replace(/^\s*(der|die|das)\s+/, '')
+    .replace(L.articles, '')
     .replace(/\s+/g, ' ').trim();
 }
 /* «Слепое» сравнение, где ö = oe = o, ü = ue = u, ä = ae = a, ß = ss = s.
-   Нужно, чтобы отличить ошибку именно в умляутах от любой другой. */
+   Нужно, чтобы отличить ошибку именно в умляутах от любой другой. В языке
+   без особых букв это обычное сравнение без знака ударения и дефисов. */
 function loose(s) {
-  return norm(s)
+  const n = norm(s);
+  if (!L.strict) return n.replace(/\u0301/g, '').replace(/-/g, ' ');
+  return n
     .replace(/ä/g, 'a').replace(/ö/g, 'o').replace(/ü/g, 'u').replace(/ß/g, 's')
     .replace(/ae/g, 'a').replace(/oe/g, 'o').replace(/ue/g, 'u').replace(/ss/g, 's');
 }
@@ -374,9 +631,11 @@ function lev(a, b) {
   }
   return prev[n];
 }
-const ART_RE = /^\s*(der|die|das)\s+/i;
+/* Артикль в начале ответа. В немецком он часть словарной записи и проверяется,
+   в английском — служебное слово, которое norm() просто срезает. */
 function articleOf(x) {
-  const m = String(x || '').match(ART_RE);
+  if (!L.strict) return '';
+  const m = String(x || '').match(L.articles);
   return m ? m[1].toLowerCase() : '';
 }
 /* Варианты правильного ответа: текст без артикля + сам артикль отдельно. */
@@ -388,9 +647,9 @@ function variants(w) {
     const n = norm(s);
     if (n && !out.some(v => v.text === n && v.art === articleOf(s))) out.push({ text: n, art: articleOf(s) });
   };
-  add(w.de);
+  add(w.word);
   (w.accept || []).forEach(add);
-  if (w.de.includes('|')) w.de.split('|').forEach(add);
+  if (w.word.includes('|')) w.word.split('|').forEach(add);
   return out;
 }
 function accepts(w) { return variants(w).map(v => v.text); }
@@ -410,8 +669,10 @@ function checkTyped(input, w) {
     if (got && same.every(v => v.art && v.art !== got)) return 'article';
     return 'ok';
   }
+  /* Вердикт «умляут» бывает только там, где есть особые буквы: в английском
+     отличие в одну букву — это обычная ошибка, а не отдельный случай. */
   const lt = loose(t);
-  if (vs.some(v => loose(v.text) === lt)) return 'umlaut';   // отличие только в умляутах / ß
+  if (L.strict && vs.some(v => loose(v.text) === lt)) return 'umlaut';
   if (vs.some(v => v.text.length > 3 && lev(v.text, t) <= 1)) return 'near';
   return 'bad';
 }
@@ -425,12 +686,14 @@ function toast(msg, ms) {
 }
 
 /* ---------- озвучка -------------------------------------------------------- */
-let deVoice = null, voiceWarned = false;
+let voice = null, voiceWarned = false;
+/* Голос берём под текущий язык: у каждого языка свой фильтр по коду языка
+   и список имён голосов, которые звучат лучше остальных. */
 function pickVoice() {
   if (!('speechSynthesis' in window)) return;
   const all = speechSynthesis.getVoices() || [];
-  const de = all.filter(v => /^de(-|_|$)/i.test(v.lang || ''));
-  deVoice = de.find(v => /anna|helena|petra|markus|yannick|google/i.test(v.name)) || de[0] || null;
+  const mine = all.filter(v => L.voice.test(v.lang || ''));
+  voice = mine.find(v => L.voiceNames.test(v.name)) || mine[0] || null;
 }
 if ('speechSynthesis' in window) {
   pickVoice();
@@ -447,11 +710,11 @@ function stopSpeak() {
    нажатие по тому же тексту — тогда чтение останавливается. */
 function speak(text, onEnd) {
   if (!('speechSynthesis' in window) || !text) return false;
-  if (!deVoice) pickVoice();
-  if (!deVoice) {
+  if (!voice) pickVoice();
+  if (!voice) {
     if (!voiceWarned) {
       voiceWarned = true;
-      toast('Немецкий голос не установлен: Системные настройки → Универсальный доступ → Устный контент → Системный голос → Управление голосами → немецкий', 7000);
+      toast(L.voiceHint, 7000);
     }
     return false;
   }
@@ -459,7 +722,7 @@ function speak(text, onEnd) {
   if (speaking === clean) { stopSpeak(); return false; }
   stopSpeak();
   const u = new SpeechSynthesisUtterance(clean);
-  u.voice = deVoice; u.lang = deVoice.lang; u.rate = S.rate || 0.85;
+  u.voice = voice; u.lang = voice.lang; u.rate = S.rate || 0.85;
   u.onend = u.onerror = () => {
     if (speaking !== clean) return;
     const cb = speakDone;
@@ -583,13 +846,17 @@ inits.home = function () {
     b.classList.toggle('active', b.dataset.filter === S.filter);
   });
   $('#readTileDesc').textContent =
-    `${READ.texts.length} текстов · прочитано ${READ.texts.filter(t => isRead(t.id)).length}`;
+    `${READ().texts.length} текстов · прочитано ${READ().texts.filter(t => isRead(t.id)).length}`;
 
-  const nv = verbsOfModule().length;
-  $('#conjTile').disabled = !nv;
-  $('#conjTileDesc').textContent = nv
-    ? `${nv} ${plural(nv, 'глагол', 'глагола', 'глаголов')} · окончания по лицам`
-    : 'в этом модуле нет глаголов';
+  /* Спряжение есть только у немецкого: у английского плитку прячем. */
+  $('#conjTile').hidden = !L.conj;
+  if (L.conj) {
+    const nv = verbsOfModule().length;
+    $('#conjTile').disabled = !nv;
+    $('#conjTileDesc').textContent = nv
+      ? `${nv} ${plural(nv, 'глагол', 'глагола', 'глаголов')} · окончания по лицам`
+      : 'в этом модуле нет глаголов';
+  }
 
   const p = pool();
   const pc = counts(p);
@@ -610,7 +877,7 @@ $('#poolFilter').addEventListener('click', e => {
    ========================================================================== */
 function distractors(w, field, n) {
   const used = new Set([w[field]]);
-  const ok = x => x.key !== w.key && x.de !== w.de && x.ru !== w.ru && !used.has(x[field]);
+  const ok = x => x.key !== w.key && x.word !== w.word && x.ru !== w.ru && !used.has(x[field]);
   const take = list => {
     for (const x of list) {
       if (picks.length >= n) break;
@@ -627,8 +894,8 @@ function distractors(w, field, n) {
 }
 function makeQuestion(w, mode) {
   if (mode === 'type') return { w, kind: 'type', mode };
-  const field = mode === 'de2ru' ? 'ru' : 'de';
-  const promptField = mode === 'de2ru' ? 'de' : 'ru';
+  const field = mode === 'w2ru' ? 'ru' : 'word';
+  const promptField = mode === 'w2ru' ? 'word' : 'ru';
   return { w, kind: 'choice', mode, field, promptField, opts: shuffle([w].concat(distractors(w, field, 3))) };
 }
 function wordDetails(w) {
@@ -638,18 +905,18 @@ function wordDetails(w) {
   if (w.note) bits.push(`<span class="muted">${esc(w.note)}</span>`);
   return bits.length ? `<div class="q-extra">${bits.join('')}</div>` : '';
 }
-const KIND_TEXT = { de2ru: 'Как переводится?', ru2de: 'Как будет по-немецки?', type: 'Напиши по-немецки' };
+const KIND_TEXT = () => ({ w2ru: 'Как переводится?', ru2w: L.ask, type: L.typeTask });
 
 /* Рисует вопрос в контейнер. onDone(ok) вызывается после ответа. */
 function renderQuestion(container, q, onDone, extraHTML, showStage) {
   const w = q.w;
   let answered = false;
-  const isDePrompt = q.kind === 'choice' && q.promptField === 'de';
+  const isWordPrompt = q.kind === 'choice' && q.promptField === 'word';
   const promptText = q.kind === 'type' ? w.ru : w[q.promptField];
   const head =
-    `<div class="q-kind">${KIND_TEXT[q.mode] || ''}</div>
-     <div class="q-word">${esc(promptText)}${isDePrompt ? ' ' + speakBtn(w.de) : ''}</div>
-     ${isDePrompt && S.alwaysTr ? `<div class="q-tr">${esc(w.tr)}</div>` : ''}`;
+    `<div class="q-kind">${KIND_TEXT()[q.mode] || ''}</div>
+     <div class="q-word">${esc(promptText)}${isWordPrompt ? ' ' + speakBtn(w.word) : ''}</div>
+     ${isWordPrompt && S.alwaysTr ? `<div class="q-tr">${esc(w.tr)}</div>` : ''}`;
 
   if (q.kind === 'choice') {
     container.innerHTML = `<div class="pane">${head}
@@ -685,13 +952,13 @@ function renderQuestion(container, q, onDone, extraHTML, showStage) {
       ${w.note ? `<div class="q-note">${esc(w.note)}</div>` : ''}
       <div class="answer-row">
         <input type="text" id="typeIn" autocomplete="off" autocorrect="off" autocapitalize="off"
-               spellcheck="false" placeholder="слово по-немецки" lang="de">
+               spellcheck="false" placeholder="${esc(L.typePlaceholder)}" lang="${L.code}">
         <button class="btn" id="typeGo">Проверить</button>
       </div>
-      <div class="uml-row">
-        ${['ä','ö','ü','ß','Ä','Ö','Ü'].map(c => `<button type="button" class="uml" data-ch="${c}">${c}</button>`).join('')}
-        <span class="uml-hint">умляуты и ß нужно писать точно</span>
-      </div>
+      ${L.letters.length ? `<div class="uml-row">
+        ${L.letters.map(c => `<button type="button" class="uml" data-ch="${c}">${c}</button>`).join('')}
+        <span class="uml-hint">${esc(L.lettersHint)}</span>
+      </div>` : ''}
       <div class="row"><button class="link-btn" id="typeSkip">Не знаю, показать ответ</button></div>
       <div class="feedback" id="fb"></div>
       ${extraHTML || ''}
@@ -710,7 +977,7 @@ function renderQuestion(container, q, onDone, extraHTML, showStage) {
       }
       if (res === 'umlaut') {
         input.classList.add('near');
-        const u = umlautsOf(w.de);
+        const u = umlautsOf(w.word);
         showFb('near', u.length
           ? `Не засчитано: умляуты и ß пишутся точно — «o» не заменяет «ö».
              В этом слове есть ${u.map(c => `<b>${esc(c)}</b>`).join(', ')}. Попробуй ещё раз.`
@@ -757,7 +1024,7 @@ function renderQuestion(container, q, onDone, extraHTML, showStage) {
     fb.innerHTML = html;
   }
   function finish(ok) {
-    const full = `<b>${esc(w.de)}</b> <span class="muted">(${esc(w.tr)})</span> — ${esc(w.ru)} ${speakBtn(w.de)}`;
+    const full = `<b>${esc(w.word)}</b> <span class="muted">(${esc(w.tr)})</span> — ${esc(w.ru)} ${speakBtn(w.word)}`;
     /* Разбор ответа ждёт нажатия «Дальше» — и когда верно, и когда неверно:
        сам по себе он не исчезает, чтобы можно было спокойно прочитать слово. */
     let stageLine = '';
@@ -772,7 +1039,7 @@ function renderQuestion(container, q, onDone, extraHTML, showStage) {
       (ok ? '✓ Верно · ' : '✗ Правильный ответ: ') + full + wordDetails(w) + stageLine +
       `<div class="row end"><button class="btn" id="nextBtn">Дальше →</button></div>`);
     container.querySelector('#nextBtn').addEventListener('click', next);
-    if (S.autoSpeak) speak(w.de);
+    if (S.autoSpeak) speak(w.word);
     container._next = next;
     function next() {
       clearTimeout(advanceTimer);
@@ -787,12 +1054,13 @@ function renderQuestion(container, q, onDone, extraHTML, showStage) {
    РЕЖИМ «ЗАУЧИВАНИЕ»
    ========================================================================== */
 const ROUND_SIZE = 7;
-let L = { set: [], queue: [], size: 0, wrong: 0 };
+/* Состояние режима «Заучивание»: набор слов раунда, очередь и счёт ошибок. */
+let LRN = { set: [], queue: [], size: 0, wrong: 0 };
 
 /* Набор фиксируется на входе в режим: иначе при фильтре «новые» слово
    выпадало бы из тренировки сразу после первого ответа. */
 function learnPickRound() {
-  const rest = L.set.map(byKey).filter(w => w && st(w).stage < 3);
+  const rest = LRN.set.map(byKey).filter(w => w && st(w).stage < 3);
   if (!rest.length) return [];
   const rnd = new Map(rest.map(w => [w.key, Math.random()]));
   /* Сначала добиваем начатые слова — те, что ближе к «выучено».
@@ -809,26 +1077,26 @@ function learnPickRound() {
   return shuffle(round.map(w => w.key));
 }
 function saveLearn() {
-  if (L.queue.length) {
-    S.learns[S.module] = { filter: S.filter, set: L.set, queue: L.queue, size: L.size, wrong: L.wrong };
+  if (LRN.queue.length) {
+    S.learns[S.module] = { filter: S.filter, set: LRN.set, queue: LRN.queue, size: LRN.size, wrong: LRN.wrong };
   } else {
     delete S.learns[S.module];
   }
   save();
 }
 function learnProgress() {
-  const list = L.set.map(byKey).filter(Boolean);
+  const list = LRN.set.map(byKey).filter(Boolean);
   return { known: list.filter(w => st(w).stage >= 3).length, total: list.length };
 }
 inits.learn = function () {
   const saved = S.learns[S.module];
   if (saved && saved.filter === S.filter && saved.queue.length &&
       saved.queue.every(byKey) && (saved.set || []).length) {
-    L = { set: saved.set.filter(byKey), queue: saved.queue.slice(), size: saved.size, wrong: saved.wrong || 0 };
+    LRN = { set: saved.set.filter(byKey), queue: saved.queue.slice(), size: saved.size, wrong: saved.wrong || 0 };
   } else {
-    L.set = pool().map(w => w.key);
+    LRN.set = pool().map(w => w.key);
     const q = learnPickRound();
-    L = { set: L.set, queue: q, size: q.length, wrong: 0 };
+    LRN = { set: LRN.set, queue: q, size: q.length, wrong: 0 };
     saveLearn();
   }
   learnStep();
@@ -839,31 +1107,31 @@ function learnStep() {
   /* Наверху — движение по текущему раунду: оно меняется с каждым верным
      ответом. Общее «выучено» растёт медленнее: слово считается выученным
      только пройдя все три ступени, поэтому оно вынесено отдельной строкой. */
-  const done = Math.max(0, L.size - L.queue.length);
-  $('#learnBar').style.width = L.size ? (done / L.size * 100) + '%' : '0%';
-  $('#learnLabel').textContent = `${done} / ${L.size}`;
+  const done = Math.max(0, LRN.size - LRN.queue.length);
+  $('#learnBar').style.width = LRN.size ? (done / LRN.size * 100) + '%' : '0%';
+  $('#learnLabel').textContent = `${done} / ${LRN.size}`;
 
   if (!p.total) { body.innerHTML = emptyPool(); return; }
-  if (!L.queue.length) { learnDone(); return; }
-  const w = byKey(L.queue[0]);
-  if (!w) { L.queue.shift(); return learnStep(); }
+  if (!LRN.queue.length) { learnDone(); return; }
+  const w = byKey(LRN.queue[0]);
+  if (!w) { LRN.queue.shift(); return learnStep(); }
   const stage = st(w).stage;
-  const mode = stage === 0 ? 'de2ru' : (stage === 1 ? 'ru2de' : 'type');
+  const mode = stage === 0 ? 'w2ru' : (stage === 1 ? 'ru2w' : 'type');
   renderQuestion(body, makeQuestion(w, mode), ok => {
     bump(w, ok);
-    L.queue.shift();
-    if (!ok) { L.wrong++; L.queue.push(w.key); }
+    LRN.queue.shift();
+    if (!ok) { LRN.wrong++; LRN.queue.push(w.key); }
     saveLearn();
     learnStep();
-  }, `<div class="q-note">В раунде осталось: ${L.queue.length} · выучено ${p.known} из ${p.total}</div>`,
+  }, `<div class="q-note">В раунде осталось: ${LRN.queue.length} · выучено ${p.known} из ${p.total}</div>`,
      true);
 }
 function learnDone() {
   const p = learnProgress();
   const allDone = p.known >= p.total;
   delete S.learns[S.module]; save();
-  const roundLine = L.size
-    ? `${L.size} слов в раунде${L.wrong ? ` · ошибок: ${L.wrong}` : ' · без ошибок'}<br>`
+  const roundLine = LRN.size
+    ? `${LRN.size} слов в раунде${LRN.wrong ? ` · ошибок: ${LRN.wrong}` : ' · без ошибок'}<br>`
     : '';
   $('#learnBody').innerHTML = `<div class="pane"><div class="result">
       <div class="big">${allDone ? '🎉' : '👏'}</div>
@@ -877,7 +1145,7 @@ function learnDone() {
   const again = $('#againBtn');
   if (again) again.addEventListener('click', () => {
     const q = learnPickRound();
-    L.queue = q; L.size = q.length; L.wrong = 0;
+    LRN.queue = q; LRN.size = q.length; LRN.wrong = 0;
     saveLearn();
     learnStep();
   });
@@ -933,16 +1201,16 @@ function renderCard() {
   if (C.i >= C.list.length) return cardsDone();
 
   const w = C.list[C.i];
-  const dir = S.cardsDir === 'ru2de';
+  const dir = S.cardsDir === 'ru2w';
   $('#cardsBar').style.width = (C.i / C.list.length * 100) + '%';
   $('#cardsLabel').textContent = `${C.i + 1} / ${C.list.length}`;
 
   const front = dir
     ? `<div class="card-ru">${esc(w.ru)}</div>`
-    : `<div class="card-word">${esc(w.de)} ${speakBtn(w.de)}</div>
+    : `<div class="card-word">${esc(w.word)} ${speakBtn(w.word)}</div>
        <div class="card-tr">${esc(w.tr)}</div>`;
   const back = dir
-    ? `<div class="card-word">${esc(w.de)} ${speakBtn(w.de)}</div>
+    ? `<div class="card-word">${esc(w.word)} ${speakBtn(w.word)}</div>
        <div class="card-tr">${esc(w.tr)}</div>`
     : `<div class="card-ru">${esc(w.ru)}</div>`;
   const meta = [
@@ -968,7 +1236,7 @@ function renderCard() {
       <button class="icon-btn" id="cNext" title="Вперёд (→)">→</button>
     </div>
     <div class="row" style="justify-content:center">
-      <button class="link-btn" id="cDir">${dir ? '🇷🇺 → 🇩🇪  русский спереди' : '🇩🇪 → 🇷🇺  немецкий спереди'}</button>
+      <button class="link-btn" id="cDir">${dir ? esc(L.cardBack) : esc(L.cardFront)}</button>
       <button class="link-btn" id="cStar">${st(w).star ? '⭐ отмечено' : '☆ отметить как сложное'}</button>
     </div>
     <div class="dots">${C.list.map((x, i) =>
@@ -981,7 +1249,7 @@ function renderCard() {
   $('#cKnow').addEventListener('click', () => mark(true));
   $('#cDunno').addEventListener('click', () => mark(false));
   $('#cDir').addEventListener('click', () => {
-    S.cardsDir = dir ? 'de2ru' : 'ru2de'; save(); C.flipped = false; renderCard();
+    S.cardsDir = dir ? 'w2ru' : 'ru2w'; save(); C.flipped = false; renderCard();
   });
   $('#cStar').addEventListener('click', () => {
     const s = st(w); s.star = !s.star; save(); renderCard();
@@ -992,7 +1260,7 @@ function renderCard() {
     C.marks = {}; saveCards(); renderCard();
     toast('Отметки убраны');
   });
-  if (S.autoSpeak && !dir) speak(w.de);
+  if (S.autoSpeak && !dir) speak(w.word);
 }
 function cardsStats() {
   /* Считаем по текущей колоде, а не по всем отметкам: после «повторить
@@ -1017,7 +1285,7 @@ function flipCard() {
   C.flipped = !C.flipped;
   const f = $('#flip');
   if (f) f.classList.toggle('flipped', C.flipped);
-  if (C.flipped && S.autoSpeak && S.cardsDir === 'ru2de') speak(C.list[C.i].de);
+  if (C.flipped && S.autoSpeak && S.cardsDir === 'ru2w') speak(C.list[C.i].word);
 }
 function move(d) {
   C.i = Math.max(0, Math.min(C.list.length, C.i + d));
@@ -1087,7 +1355,7 @@ inits.test = function () {
   $('#testLabel').textContent = '';
   if (!p.length) { $('#testBody').innerHTML = emptyPool(); return; }
   $('#testBody').innerHTML = lengthPicker('Тест: выбор из четырёх',
-    'Вопросы в обе стороны: с немецкого и на немецкий.', p.length);
+    L.testHint, p.length);
   bindLengthPicker($('#testBody'), n => testStart(shuffle(p).slice(0, n)));
 };
 function testStart(list) {
@@ -1100,7 +1368,7 @@ function testStep() {
   $('#testBar').style.width = (T.i / T.list.length * 100) + '%';
   $('#testLabel').textContent = `${T.i + 1} / ${T.list.length}`;
   const w = T.list[T.i];
-  const mode = Math.random() < 0.5 ? 'de2ru' : 'ru2de';
+  const mode = Math.random() < 0.5 ? 'w2ru' : 'ru2w';
   renderQuestion(body, makeQuestion(w, mode), ok => {
     bump(w, ok);
     if (ok) T.right++; else T.wrong.push(w);
@@ -1122,7 +1390,7 @@ function testDone() {
         <button class="btn ghost" data-go="home">На главную</button>
       </div>
       ${T.wrong.length ? `<div class="mistakes">${T.wrong.map(w => `
-        <div class="mistake"><b>${esc(w.de)}</b> <span class="muted">(${esc(w.tr)})</span> — ${esc(w.ru)} ${speakBtn(w.de)}</div>`).join('')}</div>` : ''}
+        <div class="mistake"><b>${esc(w.word)}</b> <span class="muted">(${esc(w.tr)})</span> — ${esc(w.ru)} ${speakBtn(w.word)}</div>`).join('')}</div>` : ''}
     </div></div>`;
   const r = $('#tRetry');
   if (r) r.addEventListener('click', () => testStart(shuffle(T.wrong)));
@@ -1139,7 +1407,7 @@ inits.typing = function () {
   $('#typingLabel').textContent = '';
   if (!p.length) { $('#typingBody').innerHTML = emptyPool(); return; }
   $('#typingBody').innerHTML = lengthPicker('Ввод с клавиатуры',
-    'Пиши немецкое слово по русскому переводу. Регистр не важен, артикль можно не писать — но если пишешь, он должен быть верным. Умляуты и ß обязательны: «o» вместо «ö» не засчитается.', p.length);
+    L.typeHint, p.length);
   bindLengthPicker($('#typingBody'), n => { P = { list: shuffle(p).slice(0, n), i: 0, wrong: [], right: 0 }; typingStep(); });
 };
 function typingStep() {
@@ -1168,7 +1436,7 @@ function typingDone() {
         <button class="btn ghost" data-go="home">На главную</button>
       </div>
       ${P.wrong.length ? `<div class="mistakes">${P.wrong.map(w => `
-        <div class="mistake"><b>${esc(w.de)}</b> <span class="muted">(${esc(w.tr)})</span> — ${esc(w.ru)} ${speakBtn(w.de)}</div>`).join('')}</div>` : ''}
+        <div class="mistake"><b>${esc(w.word)}</b> <span class="muted">(${esc(w.tr)})</span> — ${esc(w.ru)} ${speakBtn(w.word)}</div>`).join('')}</div>` : ''}
     </div></div>`;
   const r = $('#pRetry');
   if (r) r.addEventListener('click', () => { P = { list: shuffle(P.wrong), i: 0, wrong: [], right: 0 }; typingStep(); });
@@ -1194,7 +1462,7 @@ inits.match = function () {
   const picked = shuffle(p).slice(0, Math.min(PAIRS, p.length));
   M.left = picked.length;
   const tiles = shuffle(picked.flatMap(w => ([
-    { key: w.key, side: 'de', html: `${esc(w.de)}<span class="t">${esc(w.tr)}</span>` },
+    { key: w.key, side: 'de', html: `${esc(w.word)}<span class="t">${esc(w.tr)}</span>` },
     { key: w.key, side: 'ru', html: esc(w.ru) }
   ])));
   $('#matchBody').innerHTML = `<div class="match-grid">${tiles.map((t, i) =>
@@ -1234,7 +1502,7 @@ function matchClick(el) {
 function speakIfAuto(el) {
   if (!S.autoSpeak) return;
   const w = byKey(el.dataset.key);
-  if (w) speak(w.de);
+  if (w) speak(w.word);
 }
 function matchDone() {
   stopMatchTimer();
@@ -1283,7 +1551,7 @@ function renderList() {
   const rows = moduleWords(S.module).filter(w => {
     if (listPos !== 'все' && w.pos !== listPos) return false;
     if (!raw) return true;
-    const hitDe = q && (loose(w.de).includes(loose(raw)) || loose(w.pl || '').includes(loose(raw)));
+    const hitDe = q && (loose(w.word).includes(loose(raw)) || loose(w.pl || '').includes(loose(raw)));
     const hitRu = qb && (bare(w.ru).includes(qb) || bare(w.tr).includes(qb) ||
       bare(w.plTr).includes(qb) || bare(w.note).includes(qb) || bare(w.forms).includes(qb));
     return !!(hitDe || hitRu);
@@ -1293,7 +1561,7 @@ function renderList() {
     return `<div class="wrow" data-key="${esc(w.key)}">
       <span class="stage-dot" data-s="${s.stage}" title="${s.stage >= 3 ? 'выучено' : s.seen ? 'учу' : 'новое'}"></span>
       <div>
-        <div><span class="de">${esc(w.de)}</span> <span class="tr">${esc(w.tr)}</span></div>
+        <div><span class="de">${esc(w.word)}</span> <span class="tr">${esc(w.tr)}</span></div>
         <div class="ru">${esc(w.ru)}${w.note ? ` · <span class="muted">${esc(w.note)}</span>` : ''}${
           S.module === ALL ? ` · <span class="muted">${esc(moduleName(w.module))}</span>` : ''}</div>
         ${isAddedWord(w) ? '<div class="pl">добавлено в приложении · ' + esc(w.pos) + '</div>' : ''}
@@ -1301,7 +1569,7 @@ function renderList() {
         ${w.forms ? `<div class="pl">формы: ${esc(w.forms)}</div>` : ''}
       </div>
       <div class="acts">
-        ${speakBtn(w.de)}
+        ${speakBtn(w.word)}
         <button class="star ${s.star ? 'on' : ''}" data-star="${esc(w.key)}" title="Отметить как сложное">${s.star ? '⭐' : '☆'}</button>
         ${isAddedWord(w) ? `<button class="star del" data-del="${esc(w.key)}" title="Убрать слово, добавленное в приложении">✕</button>` : ''}
       </div>
@@ -1314,7 +1582,7 @@ function renderList() {
   }));
   $('#listBody').querySelectorAll('[data-del]').forEach(b => b.addEventListener('click', () => {
     const w = byKey(b.dataset.del);
-    if (!w || !confirm(`Убрать слово «${w.de}» из модуля «${moduleName(w.module)}»? Его прогресс тоже пропадёт.`)) return;
+    if (!w || !confirm(`Убрать слово «${w.word}» из модуля «${moduleName(w.module)}»? Его прогресс тоже пропадёт.`)) return;
     removeAddedWord(w);
     renderList(); updateMini();
     toast('Слово убрано');
@@ -1354,7 +1622,7 @@ $('#addTarget').addEventListener('click', e => {
 const POS_ALL = ['сущ.', 'глаг.', 'прил.', 'нареч.', 'мест.', 'предл.', 'союз', 'част.', 'числ.', 'фраза'];
 /* Часть речи важна не для красоты: по ней глаголы попадают в «Спряжение»,
    а слова — в фильтры списка. Угадываем по самому слову. */
-function guessPos(de) {
+function guessPosDe(de) {
   const d = String(de || '').trim();
   if (/^[a-zäöüß]+(en|ern|eln)$/.test(d)) return 'глаг.';
   if (/^(der|die|das)\s/i.test(d)) return 'сущ.';
@@ -1377,7 +1645,7 @@ function parseAddLines(text) {
     const chosen = $('#addPos') && $('#addPos').value;
     const edited = addTrEdits[de + '|' + ru];
     rows.push({
-      de: de, ru: ru,
+      word: de, ru: ru,
       tr: tr || edited || autoTr(de),
       trDraft: !tr && !edited,
       pos: chosen && chosen !== 'auto' ? chosen : guessPos(de),
@@ -1399,9 +1667,9 @@ function renderAddPreview() {
   box.innerHTML =
     (rows.length ? `<div class="ap-head">Будет добавлено: <b>${rows.length}</b></div>` : '') +
     rows.map((r, i) => `<div class="ap-row">
-        <span class="ap-en">${esc(r.de)}${r.pl
+        <span class="ap-en">${esc(r.word)}${r.pl
           ? `<span class="ap-pl">мн. ч.: ${esc(r.pl)}${r.plTr ? ' · ' + esc(r.plTr) : ''}</span>` : ''}</span>
-        <input class="ap-tr${r.trDraft ? ' draft' : ''}" data-key="${esc(r.de + '|' + r.ru)}"
+        <input class="ap-tr${r.trDraft ? ' draft' : ''}" data-key="${esc(r.word + '|' + r.ru)}"
                value="${esc(r.tr)}" autocomplete="off" spellcheck="false"
                title="транскрипция — её можно поправить прямо здесь">
         <span class="ap-ru">${esc(r.ru)}</span>
@@ -1433,8 +1701,8 @@ $('#addBtn').addEventListener('click', () => {
 
   let added = 0, dup = 0;
   rows.forEach(r => {
-    if (!r.tr) { bad.push(r.de + ' = ' + r.ru + ' (нет транскрипции)'); return; }
-    const w = { de: r.de, tr: r.tr, ru: r.ru, pos: r.pos };
+    if (!r.tr) { bad.push(r.word + ' = ' + r.ru + ' (нет транскрипции)'); return; }
+    const w = { [L.field]: r.word, tr: r.tr, ru: r.ru, pos: r.pos };
     if (r.pl) w.pl = r.pl;
     if (r.plTr) w.plTr = r.plTr;
     if (addWordToModule(targetId, w)) dup++; else added++;
@@ -1506,7 +1774,7 @@ inits.settings = function () {
       </select>
     </div>
     <div class="set-row">
-      <div><div class="t">Скорость озвучки</div><div class="d">${deVoice ? 'Голос: ' + esc(deVoice.name) : 'Немецкий голос не найден'}</div></div>
+      <div><div class="t">Скорость озвучки</div><div class="d">${voice ? 'Голос: ' + esc(voice.name) : L.name + ' голос не найден'}</div></div>
       <div class="acts"><input type="range" id="setRate" min="0.5" max="1.2" step="0.05" value="${S.rate}">
       <button class="icon-btn" id="setTest" title="Проверить">🔊</button></div>
     </div>
@@ -1515,7 +1783,7 @@ inits.settings = function () {
       <label class="switch"><input type="checkbox" id="setAuto" ${S.autoSpeak ? 'checked' : ''}><span></span></label>
     </div>
     <div class="set-row">
-      <div><div class="t">Транскрипция в вопросе</div><div class="d">Показывать транскрипцию рядом с немецким словом</div></div>
+      <div><div class="t">Транскрипция в вопросе</div><div class="d">Показывать транскрипцию рядом с ${esc(L.trWord)}</div></div>
       <label class="switch"><input type="checkbox" id="setTr" ${S.alwaysTr ? 'checked' : ''}><span></span></label>
     </div>
     ${MODULES.map(m => {
@@ -1598,7 +1866,7 @@ inits.settings = function () {
   $('#setTheme').value = S.theme;
   $('#setTheme').addEventListener('change', e => { S.theme = e.target.value; applyTheme(); save(); });
   $('#setRate').addEventListener('input', e => { S.rate = +e.target.value; save(); });
-  $('#setTest').addEventListener('click', () => speak('Guten Tag, das ist die Straße'));
+  $('#setTest').addEventListener('click', () => speak(L.voiceTest));
   $('#setAuto').addEventListener('change', e => { S.autoSpeak = e.target.checked; save(); });
   $('#setTr').addEventListener('change', e => { S.alwaysTr = e.target.checked; save(); });
   $('#setReset').addEventListener('click', () => {
@@ -1673,7 +1941,7 @@ function isKnownVerb(v) {
   const low = String(v).toLowerCase();
   if (!/^[a-zäöüß]+(en|ern|eln|n)$/.test(low)) return false;
   if (IRREGULAR[low] || STEM_CHANGE[low] || BASE_VERBS.indexOf(low) >= 0) return true;
-  return WORDS.some(x => x.pos === 'глаг.' && String(x.de).toLowerCase() === low);
+  return WORDS.some(x => x.pos === 'глаг.' && String(x.word).toLowerCase() === low);
 }
 function splitSeparable(inf) {
   const low = String(inf).toLowerCase();
@@ -1700,7 +1968,7 @@ function needsLinkE(stem) {
 
 /* Формы настоящего времени. w — слово из словаря либо строка-инфинитив. */
 function conjugate(w) {
-  const inf = String(typeof w === 'string' ? w : w.de).trim();
+  const inf = String(typeof w === 'string' ? w : w.word).trim();
   const low = inf.toLowerCase();
   const sep = splitSeparable(inf);
   if (sep) {
@@ -1975,7 +2243,7 @@ function endingsHTML() {
                  autocapitalize="off" spellcheck="false" lang="de"
                  value="${esc(r.typed || '')}" ${done ? 'disabled' : ''}>
           ${r.w.ex ? esc(r.w.ex) : ''}${r.sep ? ' ' + esc(r.sep) : ''}.
-          <span class="c-inf">(${esc(r.w.de)})</span>
+          <span class="c-inf">(${esc(r.w.word)})</span>
         </div>
         <div class="c-sub">
           <span class="c-ru">${esc(r.ru)}</span>
@@ -1997,8 +2265,8 @@ function conjHead(w, rows) {
   const done = mine.filter(r => r.state === 'ok').length;
   return `<div class="conj-block">
     <div class="conj-head">
-      <b>${esc(w.de)}</b> <span class="muted">${esc(w.tr)} — ${esc(w.ru)}</span>
-      ${speakBtn(w.de)}
+      <b>${esc(w.word)}</b> <span class="muted">${esc(w.tr)} — ${esc(w.ru)}</span>
+      ${speakBtn(w.word)}
       <span class="conj-done ${done === mine.length ? 'all' : ''}">${done} / ${mine.length}</span>
       ${c.hint ? `<span class="conj-flag">основа: ${esc(c.hint)}</span>` : ''}
     </div>`;
@@ -2155,8 +2423,9 @@ $('#conjReset').addEventListener('click', () => {
    ЧТЕНИЕ. Раздел ни от каких модулей со словами не зависит: свои тексты,
    свой словарь подсказок, своя отметка «прочитано».
    ========================================================================== */
-const READ = window.READING || { gloss: {}, texts: [] };
-const WORD_RE = /[A-Za-zÄÖÜäöüßéÉ]+(?:-[A-Za-zÄÖÜäöüßéÉ]+)*/g;
+/* Тексты берём у текущего языка; READ — короткое имя, чтобы не писать
+   L.reading в каждой строке раздела. */
+const READ = () => L.reading;
 let readLevel = 'все', readTopic = 'все', openTextId = null;
 
 function isRead(id) { return !!(S.read && S.read[id]); }
@@ -2165,12 +2434,12 @@ function setRead(id, on) {
   if (on) S.read[id] = 1; else delete S.read[id];
   save();
 }
-function glossOf(word) { return READ.gloss[String(word).toLowerCase()] || ''; }
+function glossOf(word) { return READ().gloss[String(word).toLowerCase()] || ''; }
 
 /* Оборачиваем каждое слово в span, а точку в конце — в отдельный span:
    по ним и работают подсказки. */
 function markupWords(escaped) {
-  return escaped.replace(WORD_RE, m => `<span class="w" data-w="${m.toLowerCase()}">${m}</span>`);
+  return escaped.replace(L.wordRe, m => `<span class="w" data-w="${m.toLowerCase()}">${m}</span>`);
 }
 function sentenceHTML(t, i) {
   const de = t.s[i][0];
@@ -2207,8 +2476,8 @@ window.addEventListener('scroll', hideTip, { passive: true });
 /* ---------- список текстов ---------- */
 inits.read = function () {
   hideTip();
-  const levels = ['все'].concat([...new Set(READ.texts.map(t => t.level))]);
-  const topics = ['все'].concat([...new Set(READ.texts.map(t => t.topic))]);
+  const levels = ['все'].concat([...new Set(READ().texts.map(t => t.level))]);
+  const topics = ['все'].concat([...new Set(READ().texts.map(t => t.topic))]);
   if (levels.indexOf(readLevel) < 0) readLevel = 'все';
   if (topics.indexOf(readTopic) < 0) readTopic = 'все';
   $('#readLevel').innerHTML = levels.map(l =>
@@ -2216,11 +2485,11 @@ inits.read = function () {
   $('#readTopic').innerHTML = topics.map(l =>
     `<button data-topic="${esc(l)}" class="${l === readTopic ? 'active' : ''}">${esc(l)}</button>`).join('');
 
-  const list = READ.texts.filter(t =>
+  const list = READ().texts.filter(t =>
     (readLevel === 'все' || t.level === readLevel) &&
     (readTopic === 'все' || t.topic === readTopic));
-  const done = READ.texts.filter(t => isRead(t.id)).length;
-  $('#readCount').textContent = `прочитано ${done} из ${READ.texts.length}`;
+  const done = READ().texts.filter(t => isRead(t.id)).length;
+  $('#readCount').textContent = `прочитано ${done} из ${READ().texts.length}`;
 
   $('#readList').innerHTML = list.length ? `<div class="txt-list">${list.map(t => `
     <button class="txt-card ${isRead(t.id) ? 'done' : ''}" data-text="${esc(t.id)}">
@@ -2252,7 +2521,7 @@ function openText(id) {
 }
 inits.text = function () {
   hideTip();
-  const t = READ.texts.find(x => x.id === openTextId);
+  const t = READ().texts.find(x => x.id === openTextId);
   if (!t) { go('read'); return; }
   $('#textTitle').textContent = t.title;
   $('#textTopic').textContent = `${t.level} · ${t.topic}`;
@@ -2282,13 +2551,13 @@ inits.text = function () {
       const form = el.textContent;
       const g = glossOf(el.dataset.w);
       const d = cardDraft(form, g);
-      const known = WORDS.some(w => w.de.toLowerCase() === d.de.toLowerCase());
+      const known = WORDS.some(w => w[L.field].toLowerCase() === d[L.field].toLowerCase());
       return `<b>${esc(form)}</b>${g ? ' — ' + esc(g) : ' <span class="muted">— перевода нет</span>'}
         <span class="tip-actions">
           <button class="tip-btn" data-speak="${esc(form)}">🔊 послушать</button>
           <button class="tip-btn add" data-add="${esc(form)}">＋ в словарь</button>
         </span>
-        <span class="tip-hint">${known ? `«${esc(d.de)}» уже есть в словаре`
+        <span class="tip-hint">${known ? `«${esc(d[L.field])}» уже есть в словаре`
           : 'нажми на слово — послушать, ещё раз — остановить'}</span>`;
     }
     const i = +el.dataset.i;
@@ -2322,9 +2591,9 @@ inits.text = function () {
     inits.text();
     toast(isRead(t.id) ? 'Текст отмечен прочитанным' : 'Отметка снята');
   });
-  const idx = READ.texts.indexOf(t);
+  const idx = READ().texts.indexOf(t);
   const jump = d => {
-    const n = READ.texts[idx + d];
+    const n = READ().texts[idx + d];
     if (n) openText(n.id); else toast(d > 0 ? 'Это последний текст' : 'Это первый текст');
   };
   $('#readPrev').addEventListener('click', () => jump(-1));
@@ -2350,7 +2619,7 @@ function openAddWordModal(form) {
     <p class="muted small">Из текста: <b>${esc(form)}</b>. Проверь заготовку — транскрипция
        подставлена автоматически, ударение стоит по общему правилу.</p>
     <label class="field-label">Немецкое слово</label>
-    <input class="text-input" id="awDe" value="${esc(d.de)}" autocomplete="off" spellcheck="false">
+    <input class="text-input" id="awDe" value="${esc(d[L.field])}" autocomplete="off" spellcheck="false">
     <label class="field-label" style="margin-top:12px">Транскрипция</label>
     <input class="text-input" id="awTr" value="${esc(d.tr)}" autocomplete="off" spellcheck="false">
     <div class="uml-row">
@@ -2399,12 +2668,12 @@ function openAddWordModal(form) {
   $('#awCancel').addEventListener('click', closeModal);
   $('#awOk').addEventListener('click', () => {
     const word = {
-      de: $('#awDe').value.trim(),
+      [L.field]: $('#awDe').value.trim(),
       tr: $('#awTr').value.trim(),
       ru: $('#awRu').value.trim(),
       pos: $('#awPos').value
     };
-    if (!word.de || !word.tr || !word.ru) { toast('Заполни слово, транскрипцию и перевод'); return; }
+    if (!word[L.field] || !word.tr || !word.ru) { toast('Заполни слово, транскрипцию и перевод'); return; }
     let setId = setSel.value;
     if (setId === 'new') setId = createOwnSet($('#awName').value).id;
     const err = addWordToModule(setId, word);
@@ -2413,8 +2682,8 @@ function openAddWordModal(form) {
     closeModal();
     hideTip();
     const name = moduleName(setId);
-    toast(err === 'уже есть' ? `«${word.de}» уже есть в модуле «${name}»`
-                             : `«${word.de}» добавлено в «${name}»`);
+    toast(err === 'уже есть' ? `«${word[L.field]}» уже есть в модуле «${name}»`
+                             : `«${word[L.field]}» добавлено в «${name}»`);
   });
   setTimeout(() => $('#awDe').focus(), 40);
 }
@@ -2427,7 +2696,7 @@ document.addEventListener('click', e => {
 /* Свой модуль живёт в браузере. Эта кнопка превращает его в кусок кода,
    который можно вставить в words.js и хранить уже насовсем. */
 function wordCode(w, pad) {
-  const parts = [`de: ${JSON.stringify(w.de)}`, `tr: ${JSON.stringify(w.tr)}`,
+  const parts = [`[L.field]: ${JSON.stringify(w[L.field])}`, `tr: ${JSON.stringify(w.tr)}`,
                  `ru: ${JSON.stringify(w.ru)}`, `pos: ${JSON.stringify(w.pos || 'сущ.')}`];
   if (w.pl) parts.push(`pl: ${JSON.stringify(w.pl)}`);
   if (w.plTr) parts.push(`plTr: ${JSON.stringify(w.plTr)}`);
@@ -2512,7 +2781,7 @@ document.addEventListener('keydown', e => {
     else if (e.key === 'ArrowLeft') { e.preventDefault(); move(-1); }
     else if (e.key === 'ArrowUp') { e.preventDefault(); mark(true); }
     else if (e.key === 'ArrowDown') { e.preventDefault(); mark(false); }
-    else if (e.key === 's' || e.key === 'ы') { const w = C.list[C.i]; if (w) speak(w.de); }
+    else if (e.key === 's' || e.key === 'ы') { const w = C.list[C.i]; if (w) speak(w.word); }
   }
 });
 
@@ -2521,10 +2790,15 @@ document.addEventListener('keydown', e => {
    ========================================================================== */
 load();
 applyTheme();
+applyLangChrome();
 updateMini();
+$('#langSwitch').addEventListener('click', e => {
+  const b = e.target.closest('button[data-lang]');
+  if (b) setLang(b.dataset.lang);
+});
 if (!WORDS.length) {
   document.querySelector('main').innerHTML =
-    '<div class="empty"><span class="ico">📄</span>Файл words.js не загрузился или пуст.</div>';
+    `<div class="empty"><span class="ico">📄</span>Файл words.${L.code}.js не загрузился или пуст.</div>`;
 } else {
   go('home');
 }

@@ -2,9 +2,23 @@
 
 ## Что это
 
-Локальный тренажёр немецких слов (аналог Quizlet): `index.html` открывается
-двойным кликом, без сервера и сборки. Слова лежат в `words.js` модулями —
-у каждого модуля свой независимый прогресс. Подробности — в `README.md`.
+Локальный тренажёр слов (аналог Quizlet): `index.html` открывается двойным
+кликом, без сервера и сборки. Подробности — в `README.md`.
+
+**В приложении два языка — немецкий и английский.** Всё, что от языка зависит,
+собрано в таблице `LANGS` в начале `app.js`: файл словаря и поле со словом
+в нём (`de` / `en`), тексты, голос, регулярка артиклей, особые буквы, подписи
+и — главное — ключ `localStorage`. Ключи разные (`de-ru-trainer/v1` и
+`en-ru-trainer/v1`), поэтому прогресс у языков раздельный; общий у них только
+`trainer/lang` — какой язык выбран. Переключение идёт через `setLang()`:
+дописать прогресс, взять чистое состояние, поднять его из ключа нового языка
+и сбросить состояния режимов (`LRN`, `C`, `CJ`) — они держат слова прежнего
+языка. Новую языкозависимую мелочь добавлять полем в `LANGS`, а не условием
+`if (lang === 'de')` по коду.
+
+После сборки модулей движок обращается к слову только как `w.word`
+(`rebuildModules()` копирует туда `w[L.field]`). Имя поля из файла нужно
+лишь там, где пишем в сами данные: `[L.field]`.
 
 ## Главное правило: коммит и пуш после каждого изменения
 
@@ -51,9 +65,13 @@ Give each word set its own module and progress
 
 ```bash
 node --check app.js
-node -e 'global.window={};require("./words.js");const S=window.WORD_SETS;console.log("модулей:",S.length,"| слов:",S.reduce((n,m)=>n+m.words.length,0))'
-python3 -c "import ast; ast.parse(open('tools/pdf_to_words.py',encoding='utf-8').read())"
+node -e 'global.window={};require("./words.de.js");require("./words.en.js");for(const[k,S]of[["немецкий",window.WORD_SETS_DE],["английский",window.WORD_SETS_EN]])console.log(k+":",S.length,"модулей,",S.reduce((n,m)=>n+m.words.length,0),"слов")'
+python3 -c "import ast; [ast.parse(open(f,encoding='utf-8').read()) for f in ['tools/pdf_to_words_de.py','tools/pdf_to_words_en.py']]"
 ```
+
+Проверять в браузере — **оба языка**: переключатель в шапке меняет словарь,
+тексты, голос и правила проверки, и ошибка легко прячется на той стороне,
+которую не открыл.
 
 Если менялось поведение приложения — проверить его в браузере, а не только
 синтаксис. Приложение открывается по `file://`, поэтому нельзя использовать
@@ -85,14 +103,15 @@ python3 -c "import ast; ast.parse(open('tools/pdf_to_words.py',encoding='utf-8')
 
 ## Чтение
 
-Тексты и словарь подсказок — в `texts.js`, раздел не должен зависеть от
+Тексты и словарь подсказок — в `texts.de.js` и `texts.en.js`
+(`window.READING_DE` / `window.READING_EN`), раздел не должен зависеть от
 модулей со словами и от прогресса по ним. Тексты пишутся специально для
 тренажёра: **не копировать чужие тексты** с сайтов и из учебников, это
 чужая интеллектуальная собственность. После правки текстов проверять, что
 каждая словоформа есть в `gloss` — иначе при наведении не будет перевода:
 
 ```bash
-node -e 'global.window={};require("./texts.js");const R=window.READING;const P=/[A-Za-zÄÖÜäöüßéÉ]+(?:-[A-Za-zÄÖÜäöüßéÉ]+)*/g;const m=new Set();R.texts.forEach(t=>t.s.forEach(([d])=>(d.match(P)||[]).forEach(w=>{if(!R.gloss[w.toLowerCase()])m.add(w)})));console.log(m.size?[...m]:"все слова покрыты")'
+node -e 'global.window={};require("./texts.de.js");const R=window.READING_DE;const P=/[A-Za-zÄÖÜäöüßéÉ]+(?:-[A-Za-zÄÖÜäöüßéÉ]+)*/g;const m=new Set();R.texts.forEach(t=>t.s.forEach(([d])=>(d.match(P)||[]).forEach(w=>{if(!R.gloss[w.toLowerCase()])m.add(w)})));console.log(m.size?[...m]:"все слова покрыты")'
 ```
 
 ## Спряжение
@@ -168,6 +187,7 @@ node -e 'global.window={};require("./texts.js");const R=window.READING;const P=/
 
 ## Правки в словаре
 
-`words.js` — пользовательские данные. Не переписывать модули целиком и не
-менять `id` существующих модулей: к `id` привязан прогресс в браузере.
+`words.de.js` и `words.en.js` — пользовательские данные. Не переписывать модули
+целиком и не менять `id` существующих модулей: к `id` привязан прогресс
+в браузере.
 Новая партия слов = новый модуль в конце списка.

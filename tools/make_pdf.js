@@ -1,13 +1,24 @@
 /* Собирает печатную версию словаря: слово · произношение · перевод.
-   Запуск:  node tools/make_pdf.js  →  создаёт tools/dictionary.html
+   Запуск:  node tools/make_pdf.js de   →  tools/dictionary-de.html
+            node tools/make_pdf.js en   →  tools/dictionary-en.html
    Дальше HTML печатается в PDF из Chrome (см. README). */
 const fs = require('fs');
 const path = require('path');
 
+const LANGS = {
+  de: { file: 'words.de.js', key: 'WORD_SETS_DE', field: 'de', title: 'Немецкие слова' },
+  en: { file: 'words.en.js', key: 'WORD_SETS_EN', field: 'en', title: 'Английские слова' },
+};
+const code = (process.argv[2] || 'de').toLowerCase();
+const LANG = LANGS[code];
+if (!LANG) {
+  console.error('Укажи язык: node tools/make_pdf.js de | en');
+  process.exit(1);
+}
 const ROOT = path.join(__dirname, '..');
 global.window = {};
-require(path.join(ROOT, 'words.js'));
-const SETS = window.WORD_SETS || [];
+require(path.join(ROOT, LANG.file));
+const SETS = window[LANG.key] || [];
 
 const esc = s => String(s == null ? '' : s)
   .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -26,16 +37,16 @@ SETS.forEach(set => {
     const extra = [w.pl ? 'мн. ч.: ' + w.pl : '', w.forms || '', w.note || '']
       .filter(Boolean).join(' · ');
     body += `<tr>
-      <td class="de">${esc(w.de)}${extra ? `<span class="extra">${esc(extra)}</span>` : ''}</td>
+      <td class="de">${esc(w[LANG.field])}${extra ? `<span class="extra">${esc(extra)}</span>` : ''}</td>
       <td class="tr">${esc(w.tr)}</td>
-      <td class="ru">${esc(w.ru)}</td>
+      <td class="ru">${esc(w.ru)}${w.def ? `<span class="def">${esc(w.def)}</span>` : ''}</td>
     </tr>`;
   });
   body += '</tbody></table></section>';
 });
 
 const html = `<!DOCTYPE html>
-<html lang="ru"><head><meta charset="utf-8"><title>Немецкие слова — словарь</title>
+<html lang="ru"><head><meta charset="utf-8"><title>${LANG.title} — словарь</title>
 <style>
   @page { size: A4; margin: 14mm 12mm; }
   * { box-sizing: border-box; }
@@ -60,13 +71,14 @@ const html = `<!DOCTYPE html>
   .tr { width: 26%; color: #4b45c6; }
   .ru { width: 40%; }
   .extra { display: block; font-weight: 400; font-size: 8.5pt; color: #777; }
+  .def { display: block; font-size: 8.5pt; color: #777; font-style: italic; }
 </style></head><body>
-<h1>Немецкие слова</h1>
+<h1>${LANG.title}</h1>
 <p class="sub">${total} слов в ${SETS.length} модулях · ${today}</p>
 <div class="toc">${SETS.map(s => `<div><b>${esc(s.name)}</b> — ${s.words.length}</div>`).join('')}</div>
 ${body}
 </body></html>`;
 
-const out = path.join(__dirname, 'dictionary.html');
+const out = path.join(__dirname, 'dictionary-' + code + '.html');
 fs.writeFileSync(out, html);
 console.log('HTML собран:', out, '|', total, 'слов в', SETS.length, 'модулях');
