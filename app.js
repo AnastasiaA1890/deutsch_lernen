@@ -923,7 +923,7 @@ function renderQuestion(container, q, onDone, extraHTML, showStage) {
       <div class="options">${q.opts.map((o, i) => `
         <button class="option" data-i="${i}">
           <span class="num">${i + 1}</span>
-          <span>${esc(o[q.field])}${q.field === 'de' ? `<span class="tr" style="display:block;font-size:13px">${esc(o.tr)}</span>` : ''}</span>
+          <span>${esc(o[q.field])}${q.field === 'word' ? `<span class="tr" style="display:block;font-size:13px">${esc(o.tr)}</span>` : ''}</span>
         </button>`).join('')}
       </div>
       <div class="feedback" id="fb"></div>
@@ -1462,7 +1462,7 @@ inits.match = function () {
   const picked = shuffle(p).slice(0, Math.min(PAIRS, p.length));
   M.left = picked.length;
   const tiles = shuffle(picked.flatMap(w => ([
-    { key: w.key, side: 'de', html: `${esc(w.word)}<span class="t">${esc(w.tr)}</span>` },
+    { key: w.key, side: 'word', html: `${esc(w.word)}<span class="t">${esc(w.tr)}</span>` },
     { key: w.key, side: 'ru', html: esc(w.ru) }
   ])));
   $('#matchBody').innerHTML = `<div class="match-grid">${tiles.map((t, i) =>
@@ -1480,7 +1480,7 @@ function matchClick(el) {
     }, 100);
   }
   if (M.sel === el) { el.classList.remove('sel'); M.sel = null; return; }
-  if (!M.sel) { el.classList.add('sel'); M.sel = el; if (el.dataset.side === 'de') speakIfAuto(el); return; }
+  if (!M.sel) { el.classList.add('sel'); M.sel = el; if (el.dataset.side === 'word') speakIfAuto(el); return; }
 
   const a = M.sel, b = el;
   if (a.dataset.key === b.dataset.key && a.dataset.side !== b.dataset.side) {
