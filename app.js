@@ -926,6 +926,7 @@ function renderQuestion(container, q, onDone, extraHTML, showStage) {
           <span>${esc(o[q.field])}${q.field === 'word' ? `<span class="tr" style="display:block;font-size:13px">${esc(o.tr)}</span>` : ''}</span>
         </button>`).join('')}
       </div>
+      <div class="row"><button class="link-btn" id="choiceSkip">Не знаю, показать ответ</button></div>
       <div class="feedback" id="fb"></div>
       ${extraHTML || ''}
     </div>`;
@@ -942,6 +943,17 @@ function renderQuestion(container, q, onDone, extraHTML, showStage) {
         });
         finish(ok);
       });
+    });
+    /* «Не знаю» — то же, что неверный ответ: слово падает на ступень назад
+       и возвращается в этот же раунд, но правильный вариант сразу видно. */
+    container.querySelector('#choiceSkip').addEventListener('click', () => {
+      if (answered) return;
+      answered = true;
+      container.querySelectorAll('.option').forEach((b, j) => {
+        b.disabled = true;
+        if (q.opts[j].key === w.key) b.classList.add('correct');
+      });
+      finish(false);
     });
     container._answer = n => {
       const b = container.querySelector(`.option[data-i="${n}"]`);
