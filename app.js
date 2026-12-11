@@ -903,7 +903,14 @@ function wordDetails(w) {
   if (w.pl) bits.push(`<span>мн. ч.: <b>${esc(w.pl)}</b> <span class="muted">${esc(w.plTr || '')}</span></span>`);
   if (w.forms) bits.push(`<span>формы: <b>${esc(w.forms)}</b></span>`);
   if (w.note) bits.push(`<span class="muted">${esc(w.note)}</span>`);
-  return bits.length ? `<div class="q-extra">${bits.join('')}</div>` : '';
+  const extra = bits.length ? `<div class="q-extra">${bits.join('')}</div>` : '';
+  /* Пример из жизни: слово в живом предложении запоминается лучше голого
+     перевода, поэтому показываем его в разборе вместе с озвучкой. */
+  if (!w.ex) return extra;
+  return extra + `<div class="q-sample">
+      <span class="q-sample-x">${esc(w.ex)}${speakBtn(w.ex)}</span>
+      ${w.exRu ? `<span class="q-sample-ru">${esc(w.exRu)}</span>` : ''}
+    </div>`;
 }
 const KIND_TEXT = () => ({ w2ru: 'Как переводится?', ru2w: L.ask, type: L.typeTask });
 
@@ -2151,10 +2158,10 @@ function ruSentence(w, idx) {
      выглядит как «я (искать)»: лицо задано, а глагол берётся из перевода. */
   if (!base) return cap(`${PRON_RU[idx] || ''} (${w.ru})`.trim());
   const sp = base.indexOf(' ');
-  if (sp < 0 || !w.exRu) return cap(base + (w.exRu ? ' ' + w.exRu : ''));
+  if (sp < 0 || !w.tailRu) return cap(base + (w.tailRu ? ' ' + w.tailRu : ''));
   const who = base.slice(0, sp).split('/')[0];          // «он/она/оно» → «он»
   const rest = base.slice(sp + 1);
-  return cap(w.exPre ? `${who} ${w.exRu} ${rest}` : `${who} ${rest} ${w.exRu}`);
+  return cap(w.tailPre ? `${who} ${w.tailRu} ${rest}` : `${who} ${rest} ${w.tailRu}`);
 }
 function cap(t) { return t ? t[0].toUpperCase() + t.slice(1) : t; }
 function firstPron(p) { return p.de.split('/')[0]; }
@@ -2193,7 +2200,7 @@ function conjStart(verbs, sig) {
         ru: ru || `${p.ru} — ${w.ru}`
       });
       /* Тот же набор предложений, но целиком: с русского на немецкий. */
-      const tail = (w.ex ? ' ' + w.ex : '') + (c.meta.sep ? ' ' + c.meta.sep : '');
+      const tail = (w.tail ? ' ' + w.tail : '') + (c.meta.sep ? ' ' + c.meta.sep : '');
       const main = `${firstPron(p)} ${c.forms[p.key]}${tail}.`;
       const alt = [];
       if (p.key === 'er') alt.push(`Sie ${c.forms.er}${tail}.`, `Es ${c.forms.er}${tail}.`);
@@ -2254,7 +2261,7 @@ function endingsHTML() {
           <input class="c-in" data-i="${i}" type="text" autocomplete="off" autocorrect="off"
                  autocapitalize="off" spellcheck="false" lang="de"
                  value="${esc(r.typed || '')}" ${done ? 'disabled' : ''}>
-          ${r.w.ex ? esc(r.w.ex) : ''}${r.sep ? ' ' + esc(r.sep) : ''}.
+          ${r.w.tail ? esc(r.w.tail) : ''}${r.sep ? ' ' + esc(r.sep) : ''}.
           <span class="c-inf">(${esc(r.w.word)})</span>
         </div>
         <div class="c-sub">

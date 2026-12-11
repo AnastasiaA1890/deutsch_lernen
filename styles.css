@@ -524,3 +524,14 @@ input[type="range"]{width:150px; accent-color:var(--accent)}
 }
 .lang-switch button:hover{color:var(--fg)}
 .lang-switch button.active{background:var(--accent); color:#fff}
+
+/* ===== Пример из жизни в разборе ответа ================================== */
+/* Слово в живом предложении запоминается лучше голого перевода, поэтому
+   пример стоит отдельным блоком, а не в строке с мн. ч. и формами. */
+.q-sample{
+  margin-top:12px; padding:10px 12px; border-radius:10px;
+  background:var(--accent-soft); border:1px solid var(--line);
+  display:flex; flex-direction:column; gap:3px;
+}
+.q-sample-x{font-size:15px; font-weight:560; display:flex; align-items:center; gap:6px}
+.q-sample-ru{font-size:13.5px; color:var(--muted)}
